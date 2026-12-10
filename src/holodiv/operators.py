@@ -122,9 +122,10 @@ def elevate_dimension(reduced_data: np.ndarray,
     
     # Add controlled quantum noise to maintain coherence
     noise = np.random.normal(0, noise_scale, len(eigenvals))
-    eigenvals = eigenvals + noise
-    eigenvals = np.maximum(eigenvals, 0)  # Ensure positivity after noise
-    eigenvals = eigenvals / np.sum(eigenvals)  # Normalize
+    perturbed = np.maximum(eigenvals + noise, 0)
+    if perturbed.sum() > 0:
+        eigenvals = perturbed
+    eigenvals = eigenvals / eigenvals.sum()
     
     # Reconstruct elevated state
     elevated = np.zeros(np.prod(target_shape), dtype=np.complex128)
