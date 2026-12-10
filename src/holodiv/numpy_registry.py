@@ -16,12 +16,15 @@ def get_numpy_function(name: str) -> Optional[Callable]:
     """Get the wrapped version of a numpy function if it exists."""
     return _numpy_functions.get(name)
 
-def wrap_and_register_numpy_function(np_func: Callable) -> Callable:
+def wrap_and_register_numpy_function(np_func: Callable, qualified_name: Optional[str] = None) -> Callable:
     """Decorator to wrap and register a numpy function."""
     from .array import DimensionalArray
 
-    if np_func.__name__ in _numpy_functions:
-        return _numpy_functions[np_func.__name__]
+    if qualified_name is None:
+        qualified_name = f"{getattr(np_func, '__module__', 'numpy')}.{np_func.__name__}"
+    registered = get_numpy_function(qualified_name)
+    if registered is not None:
+        return registered
 
     @wraps(np_func)
     def wrapper(*args, **kwargs):
@@ -39,5 +42,7 @@ def wrap_and_register_numpy_function(np_func: Callable) -> Callable:
             return tuple(DimensionalArray(r) if isinstance(r, np.ndarray) else r for r in result)
         return result
 
-    register_numpy_function(np_func.__name__, wrapper)
+    register_numpy_function(qualified_name, wrapper)
+    # The first bare-name registration supplies the historical top-level API.
+    _numpy_functions.setdefault(np_func.__name__, wrapper)
     return wrapper
