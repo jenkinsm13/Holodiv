@@ -40,6 +40,10 @@ def test_reduce_dimension():
     with pytest.raises(DimensionalError):
         tensor.reduce_dimension(3)
 
+    for invalid_rank in (0, -1):
+        with pytest.raises(DimensionalError, match="positive"):
+            tensor.reduce_dimension(invalid_rank)
+
     # Test max iterations error
     with pytest.raises(RuntimeError):
         tensor.reduce_dimension(2, max_iterations=0)
@@ -102,10 +106,10 @@ def test_tensor_network():
 
 def test_reduce_entanglement():
     """Test the reduce_entanglement function."""
-    data = np.random.rand(4, 4)
+    data = np.diag([0.8, 0.6, 1e-7, 1e-8])
     tensor = QuantumTensor(data)
     reduced_tensor = reduce_entanglement(tensor)
-    assert reduced_tensor.data.shape[1] <= 4
+    np.testing.assert_allclose(reduced_tensor.data, np.diag([0.8, 0.6, 0, 0]))
 
     # Test with zero threshold
     reduced_tensor_zero = reduce_entanglement(tensor, threshold=0.0)

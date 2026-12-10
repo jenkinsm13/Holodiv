@@ -189,7 +189,7 @@ class HolonomyCalculator:
         """Compute area of triangle using cross product."""
         v1 = vertices[1] - vertices[0]
         v2 = vertices[2] - vertices[0]
-        return abs(np.cross(v1, v2)) / 2
+        return abs(v1[0] * v2[1] - v1[1] * v2[0]) / 2
     
     def parallel_propagator(self,
                           connection: np.ndarray,

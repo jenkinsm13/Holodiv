@@ -156,33 +156,19 @@ class TestOperators:
         with pytest.raises(ValueError):
             elevate_dimension(data, error, (3,))
             
-    def test_noise_scaling(self):
-        """Test noise scaling in elevation."""
-        # Set a fixed random seed for reproducibility
-        np.random.seed(42)
+    @pytest.mark.parametrize("scale", [0.0, 0.5, 1.0])
+    def test_noise_scaling(self, monkeypatch, scale):
+        # In the absence of reconstruction error, only the first basis state
+        # is occupied. A fixed positive draw populates the other three states.
+        monkeypatch.setattr(np.random, "normal", lambda loc, scale, size: np.full(size, scale))
+        elevated = elevate_dimension(np.array([1, 0]), np.zeros((2, 2)), (2, 2), noise_scale=scale)
+        assert np.linalg.norm(elevated) == pytest.approx(1.0)
+        assert abs(elevated[0, 0])**2 == pytest.approx((1 + scale) / (1 + 4 * scale))
 
-        # Generate test data
-        original = generate_test_array((3, 3))
-        reduced, error = reduce_dimension(original)
-
-        # Test different noise scales
-        noise_scales = [0.1, 0.5, 1.0]
-        deviations = []
-
-        for scale in noise_scales:
-            elevated = elevate_dimension(
-                reduced,
-                error,
-                original.shape,
-                noise_scale=scale
-            )
-
-            # Calculate deviation
-            deviation = np.abs(elevated - original).mean()
-            deviations.append(deviation)
-
-        # Check that deviation increases with noise scale
-        assert deviations[0] < deviations[1] < deviations[2]
+    def test_noise_clipping_all_eigenvalues(self, monkeypatch):
+        monkeypatch.setattr(np.random, "normal", lambda loc, scale, size: np.full(size, -2.0))
+        elevated = elevate_dimension(np.array([1, 0]), np.zeros((2, 2)), (2, 2), noise_scale=1.0)
+        np.testing.assert_allclose(np.abs(elevated), [[1, 0], [0, 0]])
 
     def test_operators_full_coverage(self):
         """Tests for full coverage of operators.py."""

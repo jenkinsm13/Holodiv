@@ -726,7 +726,7 @@ def test_array_reduce_methods():
     assert arr.sum(axis=0).shape == (4,)
 
     # Mean
-    assert arr.mean() == 5.5
+    assert arr.mean().array.item() == 5.5
     assert arr.mean(axis=1).shape == (3,)
 
     # Std

@@ -109,6 +109,8 @@ class QuantumTensor:
         Schmidt values.
         """
         logger.debug(f"Reducing dimension with target_dims: {target_dims}, preserve_entanglement: {preserve_entanglement}")
+        if target_dims < 1:
+            raise DimensionalError("Target dimension must be positive.")
         if self.data.ndim <= target_dims:
             raise DimensionalError("Cannot reduce to higher or equal number of dimensions.")
 
@@ -133,11 +135,8 @@ class QuantumTensor:
             
             # Calculate the proper shape for the target dimensions
             total_size = new_data.size
-            if target_dims == 0:
-                new_shape = ()
-            else:
-                dim_size = int(np.ceil(total_size ** (1/target_dims)))
-                new_shape = (dim_size,) * target_dims
+            dim_size = int(np.ceil(total_size ** (1/target_dims)))
+            new_shape = (dim_size,) * target_dims
             
             # Pad the data if necessary
             if np.prod(new_shape) > total_size:
@@ -405,13 +404,13 @@ def reduce_entanglement(tensor: QuantumTensor,
     spectrum = tensor._entanglement_spectrum
     
     # Find cutoff index
-    cutoff_idx = np.searchsorted(spectrum.schmidt_values[::-1], threshold)
-    if cutoff_idx == 0:
+    keep = np.count_nonzero(spectrum.schmidt_values >= threshold)
+    if keep == len(spectrum.schmidt_values):
         return tensor
-        
+
     # Truncate and reconstruct
     return QuantumTensor(
-        left.data @ right.data[:cutoff_idx],
+        (left.data[:, :keep] @ right.data[:keep, :]).reshape(tensor.data.shape),
         physical_dims=tensor.physical_dims,
         quantum_nums=tensor.quantum_nums
     )
