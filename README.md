@@ -132,6 +132,13 @@ reconstructed = reduced_data.elevate()
 pytest tests/
 ```
 
+## Demonstration Suite
+
+Run `python examples/basic_reduction.py` from the repository root to see a
+matrix reduced, elevated, and inspected in the error registry. The
+[examples guide](examples/README.md) also covers NumPy integration, quantum
+tensors, financial returns, PageRank, and image normalization.
+
 ## Mathematical Documentation
 
 Detailed mathematical foundations are available in the [Technical Documentation](docs/theory.md), including:
