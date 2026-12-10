@@ -112,19 +112,21 @@ class TestQuantumFeatures:
         spectrum = reduced._entanglement_spectrum.schmidt_values
         assert np.all(np.diff(spectrum) <= 0), "Entanglement hierarchy not preserved"
 
-    def test_error_reconstruction(self, quantum_state):
+    def test_error_reconstruction(self, quantum_state, monkeypatch):
         """Test error reconstruction according to the paper's framework."""
         # Reduce dimension
         reduced = quantum_state / 0
         
-        # Reconstruct with error restoration
+        # Exercise the bound on a repeatable draw from the reconstruction noise.
+        rng = np.random.default_rng(42)
+        monkeypatch.setattr(np.random, "normal", rng.normal)
         reconstructed = reduced.elevate(noise_scale=1.0)
         
         # Verify quantization of error term
         error = reconstructed.data - quantum_state.data
         
         # Check error is gauge covariant
-        gauge_transform = np.exp(1j * np.random.rand(*error.shape))
+        gauge_transform = np.exp(1j * rng.random(error.shape))
         transformed_error = gauge_transform * error
         
         # The gauge transformed error should satisfy covariance
