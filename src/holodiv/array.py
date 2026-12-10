@@ -95,44 +95,35 @@ class DimensionalArray:
         """Support right division (other / self)."""
         return DimensionalArray(other)._divide(self)
 
-    def _divide(self, other: Union[int, float, 'DimensionalArray']) -> 'DimensionalArray':
+    def _divide(self, other: Union[int, float, complex, np.number, 'DimensionalArray']) -> 'DimensionalArray':
         """Unified division method."""
-        if isinstance(other, (int, float)):
-            if other == 0:
-                return self._divide_by_zero()
-            return DimensionalArray(self.array / other, self.error_registry)
-
         if isinstance(other, DimensionalArray):
-            if other.array.ndim == 0:
-                if float(other.array) == 0:
-                    return self._divide_by_zero()
-                return DimensionalArray(self.array / other.array, self.error_registry)
+            divisor = other.array
+        elif isinstance(other, (int, float, complex, np.number, np.bool_)):
+            divisor = other
+        else:
+            raise TypeError(f"Unsupported type for division: {type(other)}")
 
-            if np.any(other.array == 0):
-                mask = other.array == 0
-                result = self._partial_divide_by_zero(mask)
-                non_zero_mask = ~mask
-                result.array[non_zero_mask] = self.array[non_zero_mask] / other.array[non_zero_mask]
-                return result
-
-            return DimensionalArray(self.array / other.array, self.error_registry)
-
-        raise TypeError(f"Unsupported type for division: {type(other)}")
+        if np.ndim(divisor) == 0:
+            if divisor == 0:
+                return self._divide_by_zero()
+        else:
+            mask = divisor == 0
+            if np.any(mask):
+                return self._partial_divide_by_zero(divisor, mask)
+        return DimensionalArray(self.array / divisor, self.error_registry)
 
     def _divide_by_zero(self) -> 'DimensionalArray':
         """
         Implement complete division by zero.
 
-        This method uses different strategies depending on the dimensionality
-        of the array. For scalars, it preserves the magnitude. For 1D arrays,
-        it reduces the array to its mean value, which is a common technique
-        for summarizing a dataset. For higher-dimensional arrays, it performs
-        Singular Value Decomposition (SVD) and truncates the result to the
-        first singular value, which is a form of dimensionality reduction
-        that preserves the most significant feature of the data.
+        Scalars retain their magnitude, and vectors reduce to their mean
+        magnitude. For higher-dimensional arrays, the leading SVD component
+        replaces the final axis, leaving a result of shape `self.shape[:-1]`.
         """
         original_shape = self.array.shape
         ndim = self.array.ndim
+        right_singular_vector = None
         
         if ndim == 0:  # scalar case
             result = np.array([np.abs(self.array)])
@@ -144,16 +135,13 @@ class DimensionalArray:
             result = np.array([mean_val])  # Reduce to scalar
             error = self.array - mean_val
         else:
-            # For higher dimensions, use SVD and reduce rank
-            reshaped = self.array.reshape(original_shape[0], -1)
+            # Treat the final axis as the columns and keep all leading axes.
+            reshaped = self.array.reshape(-1, original_shape[-1])
             try:
                 U, S, Vt = np.linalg.svd(reshaped, full_matrices=False)
-                # Use threshold-based truncation for singular values
-                threshold = 0.1 * S.max()  # 10% of max singular value
-                result = U[:, 0] * (S[0] if S[0] > threshold else threshold)
-                self._right_singular_vector = Vt[0, :]
-                # Compute error using truncated reconstruction
-                reconstructed = np.outer(result, Vt[0, :]).reshape(original_shape)
+                result = (U[:, 0] * S[0]).reshape(original_shape[:-1])
+                right_singular_vector = Vt[0]
+                reconstructed = result[..., None] * right_singular_vector
                 error = self.array - reconstructed
             except np.linalg.LinAlgError:
                 raise DimensionalError("SVD failed during division by zero")
@@ -168,61 +156,29 @@ class DimensionalArray:
         
         reduced = DimensionalArray(result, self.error_registry)
         reduced._error_id = error_id
-        reduced._right_singular_vector = getattr(self, '_right_singular_vector', None)
+        reduced._right_singular_vector = right_singular_vector
         return reduced
     
-    def _partial_divide_by_zero(self, mask: np.ndarray) -> 'DimensionalArray':
-        """
-        Handle partial division by zero with proper dimensional reduction.
+    def _partial_divide_by_zero(self, divisor: np.ndarray, mask: np.ndarray) -> 'DimensionalArray':
+        """Impute zero-divisor entries from valid numerators along the last axis."""
+        data, divisor, mask = np.broadcast_arrays(self.array, divisor, mask)
+        valid = ~mask
+        dtype = np.result_type(data, divisor, np.float64)
+        result = np.zeros(data.shape, dtype=dtype)
+        np.divide(data, divisor, out=result, where=valid)
 
-        For 1D arrays, this method replaces the zero-division results with the
-        mean of the non-zero elements. This approach is a form of imputation
-        that preserves the central tendency of the data.
+        # An entirely masked slice has sum zero and is imputed with zero.
+        counts = valid.sum(axis=-1, keepdims=True)
+        sums = np.sum(data, where=valid, axis=-1, keepdims=True, dtype=dtype, initial=0)
+        np.copyto(result, sums / np.maximum(counts, 1), where=mask)
 
-        For higher-dimensional arrays, this method iterates over slices of the
-        array and applies the same mean-imputation strategy to each slice.
-        """
-        result = np.zeros_like(self.array, dtype=float)
-        non_zero_mask = ~mask
-        
-        # Perform division where divisor is non-zero
-        np.divide(self.array, non_zero_mask, out=result, where=non_zero_mask, casting='unsafe')
-        
-        # Handle zero-division cases
-        if self.array.ndim == 1:
-            # For 1D arrays, replace zero-division results with mean of non-zero elements
-            non_zero_elements = self.array[non_zero_mask]
-            if non_zero_elements.size > 0:
-                zero_division_value = non_zero_elements.mean()
-            else:
-                zero_division_value = 0
-            result[mask] = zero_division_value
-        else:
-            # For higher dimensions, handle each slice along the last axis
-            # Reshape to handle broadcasting
-            broadcast_shape = np.broadcast_shapes(self.array.shape, mask.shape)
-            expanded_mask = np.broadcast_to(mask, broadcast_shape)
-            
-            # Iterate over all but the last axis
-            it = np.nditer(result[..., 0], flags=['multi_index'])
-            for _ in it:
-                idx = it.multi_index
-                # Get the slice for this index
-                slice_mask = expanded_mask[idx]
-                if np.any(slice_mask):
-                    slice_data = self.array[idx]
-                    non_zero_slice = slice_data[~slice_mask]
-                    if non_zero_slice.size > 0:
-                        zero_division_value = non_zero_slice.mean()
-                    else:
-                        zero_division_value = 0
-                    result[idx][slice_mask] = zero_division_value
-        
-        # Store error information
+        error = np.zeros_like(result)
+        np.subtract(data, result, out=error, where=mask)
         error_data = ErrorData(
-            original_shape=self.array.shape,
-            error_tensor=self.array - result,
-            reduction_type='partial'
+            original_shape=result.shape,
+            error_tensor=error,
+            reduction_type='partial',
+            mask=mask
         )
         error_id = self.error_registry.store(error_data)
         
@@ -272,12 +228,10 @@ class DimensionalArray:
             size=error_data.original_shape
         )
         
-        if self.array.size == 1:  # scalar case
-            reconstructed = np.full(error_data.original_shape, self.array[0])
-        elif self.array.ndim == 1 and self._right_singular_vector is not None:
-            # Reconstruct matrix from vector using outer product
-            reconstructed = np.outer(self.array, self._right_singular_vector)
-            reconstructed = reconstructed.reshape(error_data.original_shape)
+        if self._right_singular_vector is not None:
+            reconstructed = np.outer(self.array, self._right_singular_vector).reshape(error_data.original_shape)
+        elif self.array.size == 1:
+            reconstructed = np.full(error_data.original_shape, self.array.item())
         else:
             # For other cases, reshape and broadcast
             reconstructed = np.broadcast_to(
@@ -327,7 +281,7 @@ class DimensionalArray:
     def ndim(self) -> int:
         return self.array.ndim
         
-    def __truediv__(self, other: Union[int, float, 'DimensionalArray']) -> 'DimensionalArray':
+    def __truediv__(self, other: Union[int, float, complex, np.number, 'DimensionalArray']) -> 'DimensionalArray':
         """Support division with scalars or other DimensionalArray instances."""
         return self._divide(other)
     

@@ -96,6 +96,65 @@ class TestDimensionalArray:
         with pytest.raises(DimensionalError):
             bad_matrix._divide_by_zero()
 
+    @pytest.mark.parametrize("scalar", [2j, np.int32(2), np.float32(0.5),
+                                        np.complex64(1j), array(1j)])
+    def test_division_by_numeric_scalars(self, scalar):
+        values = np.array([1 + 2j, 4 - 3j])
+        np.testing.assert_allclose((array(values) / scalar).array, values / np.asarray(scalar))
+
+    @pytest.mark.parametrize("zero", [0, 0j, np.int64(0), np.float32(0),
+                                      np.complex64(0), array(0j)])
+    def test_orbital_division_removes_last_axis(self, zero):
+        from holodiv.operators import reduce_dimension
+
+        rng = np.random.default_rng(17)
+        orbital = rng.normal(size=(8, 8, 16)) + 1j * rng.normal(size=(8, 8, 16))
+        reduced = array(orbital) / zero
+        expected, _ = reduce_dimension(orbital)
+        assert reduced.shape == (8, 8)
+        np.testing.assert_allclose(reduced.array, expected)
+
+        elevated = reduced.elevate(noise_scale=0).array
+        error = reduced.error_registry.retrieve(reduced._error_id)
+        assert elevated.shape == orbital.shape
+        np.testing.assert_allclose(elevated + error.error_tensor, orbital)
+
+    def test_elevation_retains_singleton_svd_factor(self):
+        data = np.array([[[2j, 3, -4j]]])
+        reduced = array(data) / 0
+        assert reduced.shape == (1, 1)
+        assert (reduced / 0).shape == (1,)
+        np.testing.assert_allclose(reduced.elevate(noise_scale=0).array, data)
+
+    def test_partial_division_broadcasts_and_preserves_complex_values(self, monkeypatch):
+        numerator = array([[2 + 4j], [6 - 2j]])
+        divisor = array([[1j, 0, 2], [0, 0, 0]])
+        quotient = numerator / divisor
+        expected = np.array([[4 - 2j, 2 + 4j, 1 + 2j], [0, 0, 0]])
+        np.testing.assert_allclose(quotient.array, expected)
+
+        mask = divisor.array == 0
+        error = quotient.error_registry.retrieve(quotient._error_id)
+        np.testing.assert_array_equal(error.mask, mask)
+        monkeypatch.setattr(np.random, "normal", lambda scale, size: np.ones(size))
+        elevated = quotient.elevate().array
+        np.testing.assert_array_equal(elevated[~mask], expected[~mask])
+        np.testing.assert_allclose(elevated[mask], np.broadcast_to(numerator.array, mask.shape)[mask])
+
+    def test_partial_division_expands_the_divisor_mask(self):
+        values = array([[1, 2, 8], [4, 5, 8]])
+        divisor = array([0, 1j, 2])
+        result = values / divisor
+        np.testing.assert_allclose(result.array, [[5, -2j, 4], [6.5, -5j, 4]])
+        error = result.error_registry.retrieve(result._error_id)
+        np.testing.assert_array_equal(error.mask, [[True, False, False], [True, False, False]])
+
+    def test_vector_partial_division_retains_mask_and_imaginary_mean(self):
+        result = array([1 + 2j, 7 + 8j, 3 + 4j]) / array([2, 0, 1])
+        np.testing.assert_allclose(result.array, [0.5 + 1j, 2 + 3j, 3 + 4j])
+        error = result.error_registry.retrieve(result._error_id)
+        np.testing.assert_array_equal(error.mask, [False, True, False])
+
     def test_numpy_compatibility(self):
         """Test NumPy function compatibility."""
         arr = array([[1, 2], [3, 4]])
