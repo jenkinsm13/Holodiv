@@ -12,8 +12,7 @@ def main() -> None:
     ])
 
     out_degree = adjacency.sum(axis=1, keepdims=True)
-    out_matrix = hd.ones_like(adjacency) * out_degree
-    transition = adjacency / out_matrix
+    transition = adjacency / out_degree
 
     print("Adjacency matrix:\n", adjacency.array)
     print("Normalized rows before dangling-node handling:\n", transition.array)
